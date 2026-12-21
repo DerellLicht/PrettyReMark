@@ -1,5 +1,9 @@
 # PrettyReMark Changelog
 
+## [1.25] - 2026-12-21
+- Taskbar and title-bar icons now scale with the Windows display scale (no more tiny icon at 250%)
+- Program icon file now holds nine sizes (16 to 256 pixels) instead of three
+
 ## [1.24] - 2026-10-16
 - Changed: inline code background in dark mode is more visible (opacity raised from 20% to 30%)
 - Added: right-click menu on sidebar items to load a file in external editor

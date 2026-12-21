@@ -374,6 +374,27 @@ partial class MainForm : Form
     private static partial uint GetCurrentThreadId();
     private const int SW_RESTORE = 9;
 
+    // Claude: window-icon support. GetSystemMetricsForDpi tells us what icon size Windows wants at
+    // a given scale (e.g. 250% -> 80 px "large" icon), so the taskbar gets a sharp icon instead of
+    // a tiny one. Same LibraryImport rules as above.
+    [LibraryImport("user32.dll")]
+    private static partial int GetSystemMetricsForDpi(int nIndex, uint dpi);
+    [LibraryImport("user32.dll")]
+    private static partial uint GetDpiForWindow(IntPtr hWnd);
+    [LibraryImport("user32.dll")]
+    private static partial IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private const uint WM_GETICON = 0x007F;
+    private const uint WM_SETICON = 0x0080;
+    private const int ICON_SMALL = 0;
+    private const int ICON_BIG = 1;
+    private const int SM_CXICON = 11;
+    private const int SM_CXSMICON = 49;
+
+    // Claude: full path of assets\favicon.ico, and the icons already loaded from it, by pixel
+    // size. Icon objects own their handle, so they must stay alive while the window uses them.
+    private string _iconPath;
+    private readonly Dictionary<int, System.Drawing.Icon> _iconCache = new();
+
     // Plain SetForegroundWindow is routinely ignored by Windows' focus-stealing prevention when
     // called from a process that isn't itself currently in the foreground -- which is exactly our
     // situation here, we're a backgrounded instance reacting to a signal. Temporarily attaching
@@ -428,6 +449,73 @@ partial class MainForm : Form
             }
             evt.Dispose();
         }, ct);
+    }
+
+    // Claude: returns the icon from favicon.ico that best fits px x px (cached). The .ico holds
+    // 16 to 256 px images; Icon(path, size) picks the closest one. Null if there is no icon file.
+    private System.Drawing.Icon GetIconForSize(int px)
+    {
+        if (_iconPath == null) {
+            return null;
+        }
+        if (px < 16) {
+            px = 16;
+        }
+        if (!_iconCache.TryGetValue(px, out var icon)) {
+            icon = new System.Drawing.Icon(_iconPath, new System.Drawing.Size(px, px));
+            _iconCache[px] = icon;
+        }
+        return icon;
+    }
+
+    // Claude: gives the window a large (taskbar, Alt+Tab) and a small (title bar) icon sized for
+    // the given scale. dpi 96 = 100%, 240 = 250%.
+    private void ApplyWindowIcons(uint dpi)
+    {
+        if (_iconPath == null || !IsHandleCreated) {
+            return;
+        }
+        if (dpi == 0) {
+            dpi = 96;
+        }
+        var big = GetIconForSize(GetSystemMetricsForDpi(SM_CXICON, dpi));
+        var small = GetIconForSize(GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+        SendMessageW(Handle, WM_SETICON, ICON_BIG, big.Handle);
+        SendMessageW(Handle, WM_SETICON, ICON_SMALL, small.Handle);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyWindowIcons(GetDpiForWindow(Handle));
+    }
+
+    // Claude: fires when the window moves to a monitor with a different scale, or the scale is
+    // changed in Windows settings (only if the app is DPI-aware).
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        ApplyWindowIcons((uint)e.DeviceDpiNew);
+    }
+
+    // Claude: Windows 10+ asks the window for an icon at a specific scale (WM_GETICON, lParam =
+    // dpi) when it draws the taskbar button. Answer with the matching size so the taskbar never
+    // has to stretch a small icon. Any other case falls through to normal handling.
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_GETICON && _iconPath != null) {
+            long dpi = m.LParam.ToInt64();
+            if (dpi >= 96 && dpi <= 960) {
+                int which = (int)(m.WParam.ToInt64() & 0xFFFF);
+                int metric = (which == ICON_BIG) ? SM_CXICON : SM_CXSMICON;
+                var icon = GetIconForSize(GetSystemMetricsForDpi(metric, (uint)dpi));
+                if (icon != null) {
+                    m.Result = icon.Handle;
+                    return;
+                }
+            }
+        }
+        base.WndProc(ref m);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -506,8 +594,12 @@ partial class MainForm : Form
         ApplySavedWindowBounds();
 
         var iconPath = Path.Combine(AppContext.BaseDirectory, "assets", "favicon.ico");
-        if (File.Exists(iconPath))
-            Icon = new System.Drawing.Icon(iconPath);
+        if (File.Exists(iconPath)) {
+            _iconPath = iconPath;
+            // Claude: starting icon at the normal size; real per-scale icons are applied once the
+            // window exists (OnHandleCreated) and again whenever the scale changes.
+            Icon = GetIconForSize(SystemInformation.IconSize.Width);
+        }
 
         SetupMenu();
         InitializeWebView();
