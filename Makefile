@@ -102,7 +102,10 @@ clean:
 	rm -rf bin obj Output
 
 # Silent install from base folder.
+# Claude: stop_app.py closes a running PrettyReMark first (only if it is running), so the
+# installer can replace the exe; same method as the CubicAdventurer Makefile.
 install:
+	python tools/stop_app.py PrettyReMark
 	$(SETUP_EXE) /SILENT /SUPPRESSMSGBOXES /NORESTART
 
 sha256:
