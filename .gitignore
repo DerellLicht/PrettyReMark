@@ -20,3 +20,5 @@ lint.out.txt
 path.split-up.txt
 history/
 Makefile.prm
+__pycache__/
+*.pyc
